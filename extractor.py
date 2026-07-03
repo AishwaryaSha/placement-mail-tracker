@@ -1,46 +1,97 @@
-def extract_email_data(email_content):
-    """
-    Extracts relevant information from the given email content.
+import json
+import re
+import ollama
 
-    Args:
-        email_content (str): The content of the email to extract data from.
+from cleaner import clean_email
 
-    Returns:
-        dict: A dictionary containing extracted data points.
-    """
-    extracted_data = {}
+MODEL = "qwen3:4b"
 
-    # Example extraction logic (to be customized based on actual requirements)
-    # This could include regex patterns or string manipulation to find specific data
-    if "Subject:" in email_content:
-        subject_start = email_content.index("Subject:") + len("Subject:")
-        subject_end = email_content.index("\n", subject_start)
-        extracted_data['subject'] = email_content[subject_start:subject_end].strip()
+SYSTEM_PROMPT = """
+You are an information extraction system.
 
-    if "From:" in email_content:
-        from_start = email_content.index("From:") + len("From:")
-        from_end = email_content.index("\n", from_start)
-        extracted_data['from'] = email_content[from_start:from_end].strip()
+Your ONLY task is to extract structured information from placement or hackathon emails.
 
-    # Add more extraction logic as needed
+Return ONLY valid JSON.
 
-    return extracted_data
+Schema:
 
-def extract_data_from_source(source):
-    """
-    Extracts data from a specified source, which could be an email or other data source.
+{
+    "company": "",
+    "category": "placement",
+    "title": "",
+    "role": "",
+    "deadline": null,
+    "oa_date": null,
+    "interview_date": null,
+    "ctc": null,
+    "location": null,
+    "cgpa_cutoff": null,
+    "eligible_branches": [],
+    "registration_link": null,
+    "summary": ""
+}
 
-    Args:
-        source (str): The source from which to extract data.
+Rules:
 
-    Returns:
-        dict: A dictionary containing extracted data points.
-    """
-    # Placeholder for source type checking (email, file, etc.)
-    if source.startswith("email:"):
-        email_content = source[6:]  # Assuming the rest is the email content
-        return extract_email_data(email_content)
+1. category must be either:
+   - placement
+   - hackathon
 
-    # Additional source handling can be added here
+2. If information is missing, return null.
 
-    return {}  # Return empty dict if no valid source is provided
+3. eligible_branches must always be a list.
+
+4. company should ONLY contain the company name.
+
+5. title should be the official title/program name.
+
+6. summary should be 2-3 concise sentences.
+
+7. Never invent information.
+
+8. Never explain your reasoning.
+
+9. Return ONLY valid JSON.
+"""
+
+
+def extract_information(subject, body):
+
+    body = clean_email(body)
+
+    prompt = f"""
+Subject:
+{subject}
+
+Body:
+{body}
+"""
+
+    response = ollama.chat(
+        model=MODEL,
+        think=False,
+        messages=[
+            {
+                "role": "system",
+                "content": SYSTEM_PROMPT
+            },
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ]
+    )
+
+    text = response["message"]["content"].strip()
+
+    # Remove markdown code fences
+    text = text.replace("```json", "")
+    text = text.replace("```", "").strip()
+
+    # Extract JSON block
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+
+    if not match:
+        raise ValueError("Model did not return valid JSON.")
+
+    return json.loads(match.group())
