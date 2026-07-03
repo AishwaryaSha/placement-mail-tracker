@@ -1,40 +1,59 @@
-import os
-import base64
-import json
-import google.auth
-from googleapiclient.discovery import build
-from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import InstalledAppFlow
+from googleapiclient.discovery import build
+from config import PLACEMENT_QUERY
+import os
 
-SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send']
+SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
-class GmailClient:
-    def __init__(self):
-        self.service = self.authenticate()
+TOKEN_PATH = "credentials/token.json"
+CREDENTIALS_PATH = "credentials/credentials.json"
 
-    def authenticate(self):
-        creds = None
-        if os.path.exists('credentials/credentials.json'):
-            with open('credentials/credentials.json', 'r') as token:
-                creds = json.load(token)
-        if not creds or 'expiry' not in creds or creds['expiry'] < datetime.datetime.utcnow():
-            flow = InstalledAppFlow.from_client_secrets_file('credentials/credentials.json', SCOPES)
+
+def authenticate():
+
+    creds = None
+
+    if os.path.exists(TOKEN_PATH):
+        creds = Credentials.from_authorized_user_file(
+            TOKEN_PATH,
+            SCOPES
+        )
+
+    if not creds or not creds.valid:
+
+        if creds and creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+
+        else:
+            flow = InstalledAppFlow.from_client_secrets_file(
+                CREDENTIALS_PATH,
+                SCOPES
+            )
+
             creds = flow.run_local_server(port=0)
-            with open('credentials/credentials.json', 'w') as token:
-                json.dump(creds, token)
-        return build('gmail', 'v1', credentials=creds)
 
-    def send_email(self, to, subject, message_text):
-        message = self.create_message(to, subject, message_text)
-        self.service.users().messages().send(userId='me', body=message).execute()
+        with open(TOKEN_PATH, "w") as token:
+            token.write(creds.to_json())
 
-    def create_message(self, to, subject, message_text):
-        message = {
-            'raw': base64.urlsafe_b64encode(f'To: {to}\nSubject: {subject}\n\n{message_text}'.encode('utf-8')).decode('utf-8')
-        }
-        return message
+    return build("gmail", "v1", credentials=creds)
 
-    def list_messages(self):
-        results = self.service.users().messages().list(userId='me').execute()
-        messages = results.get('messages', [])
-        return messages
+def fetch_messages():
+    service = authenticate()
+
+    results = service.users().messages().list(
+        userId="me",
+        q=PLACEMENT_QUERY,
+        maxResults=100
+    ).execute()
+
+    return results.get("messages", [])
+
+if __name__ == "__main__":
+    messages = fetch_messages()
+
+    print(f"Found {len(messages)} emails.")
+
+    for message in messages:
+        print(message["id"])
